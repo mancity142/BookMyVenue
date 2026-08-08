@@ -1,4 +1,6 @@
 import math
+from decimal import Decimal, InvalidOperation
+
 import django_filters
 from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework import viewsets, permissions, filters, parsers
@@ -11,8 +13,8 @@ from .serializers import VenueSerializer, VenueImageSerializer
 
 class VenueFilter(django_filters.FilterSet):
     venue_type = django_filters.CharFilter(field_name="venue_type", lookup_expr="iexact")
-    min_price = django_filters.NumberFilter(field_name="price_per_hour", lookup_expr="gte")
-    max_price = django_filters.NumberFilter(field_name="price_per_hour", lookup_expr="lte")
+    min_price = django_filters.NumberFilter(method="filter_min_price")
+    max_price = django_filters.NumberFilter(method="filter_max_price")
     min_capacity = django_filters.NumberFilter(field_name="capacity", lookup_expr="gte")
     max_capacity = django_filters.NumberFilter(field_name="capacity", lookup_expr="lte")
     date = django_filters.DateFilter(method="filter_booked_date")
@@ -28,6 +30,20 @@ class VenueFilter(django_filters.FilterSet):
             "max_capacity",
             "date",
         ]
+
+    def filter_min_price(self, queryset, name, value):
+        try:
+            price = Decimal(value)
+        except (TypeError, InvalidOperation):
+            return queryset
+        return queryset.filter(price_per_hour__gte=price)
+
+    def filter_max_price(self, queryset, name, value):
+        try:
+            price = Decimal(value)
+        except (TypeError, InvalidOperation):
+            return queryset
+        return queryset.filter(price_per_hour__lte=price)
 
     def filter_booked_date(self, queryset, name, value):
         return queryset.exclude(bookings__date=value)
