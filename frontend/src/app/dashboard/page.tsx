@@ -311,13 +311,13 @@ export default function UserDashboard() {
             <div className="grid gap-4 mb-6 sm:grid-cols-2 lg:grid-cols-3">
               <div className="space-y-2 bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
                 <h2 className="text-sm font-semibold text-slate-900">Filter venues</h2>
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
-                  <div className="space-y-2">
-                    <label className="block text-sm text-slate-700">Type</label>
+                <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 xl:grid-cols-3">
+                  <div className="space-y-3 rounded-2xl bg-slate-50 p-4 shadow-sm">
+                    <label className="block text-sm font-medium text-slate-700">Type</label>
                     <select
                       value={filterVenueType}
                       onChange={(e) => setFilterVenueType(e.target.value)}
-                      className="w-full rounded-md border border-slate-300 px-4 py-3 text-sm bg-white"
+                      className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm shadow-sm transition focus:border-teal-500 focus:ring-2 focus:ring-teal-100"
                     >
                       <option value="">All types</option>
                       {venueTypes.map((type) => (
@@ -326,57 +326,57 @@ export default function UserDashboard() {
                     </select>
                   </div>
 
-                  <div className="space-y-2">
-                    <label className="block text-sm text-slate-700">Date</label>
+                  <div className="space-y-3 rounded-2xl bg-slate-50 p-4 shadow-sm">
+                    <label className="block text-sm font-medium text-slate-700">Date</label>
                     <input
                       type="date"
                       value={filterDate}
                       onChange={(e) => setFilterDate(e.target.value)}
-                      className="w-full rounded-md border border-slate-300 px-4 py-3 text-sm"
+                      className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm shadow-sm transition focus:border-teal-500 focus:ring-2 focus:ring-teal-100"
                     />
                   </div>
 
-                  <div className="space-y-2">
-                    <label className="block text-sm text-slate-700">Min price</label>
+                  <div className="space-y-3 rounded-2xl bg-slate-50 p-4 shadow-sm">
+                    <label className="block text-sm font-medium text-slate-700">Min price</label>
                     <input
                       type="number"
                       min="0"
                       value={filterMinPrice}
                       onChange={(e) => setFilterMinPrice(e.target.value)}
-                      className="w-full rounded-md border border-slate-300 px-4 py-3 text-sm"
+                      className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm shadow-sm transition focus:border-teal-500 focus:ring-2 focus:ring-teal-100"
                     />
                   </div>
 
-                  <div className="space-y-2">
-                    <label className="block text-sm text-slate-700">Max price</label>
+                  <div className="space-y-3 rounded-2xl bg-slate-50 p-4 shadow-sm">
+                    <label className="block text-sm font-medium text-slate-700">Max price</label>
                     <input
                       type="number"
                       min="0"
                       value={filterMaxPrice}
                       onChange={(e) => setFilterMaxPrice(e.target.value)}
-                      className="w-full rounded-md border border-slate-300 px-4 py-3 text-sm"
+                      className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm shadow-sm transition focus:border-teal-500 focus:ring-2 focus:ring-teal-100"
                     />
                   </div>
 
-                  <div className="space-y-2">
-                    <label className="block text-sm text-slate-700">Min capacity</label>
+                  <div className="space-y-3 rounded-2xl bg-slate-50 p-4 shadow-sm">
+                    <label className="block text-sm font-medium text-slate-700">Min capacity</label>
                     <input
                       type="number"
                       min="0"
                       value={filterMinCapacity}
                       onChange={(e) => setFilterMinCapacity(e.target.value)}
-                      className="w-full rounded-md border border-slate-300 px-4 py-3 text-sm"
+                      className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm shadow-sm transition focus:border-teal-500 focus:ring-2 focus:ring-teal-100"
                     />
                   </div>
 
-                  <div className="space-y-2">
-                    <label className="block text-sm text-slate-700">Max capacity</label>
+                  <div className="space-y-3 rounded-2xl bg-slate-50 p-4 shadow-sm">
+                    <label className="block text-sm font-medium text-slate-700">Max capacity</label>
                     <input
                       type="number"
                       min="0"
                       value={filterMaxCapacity}
                       onChange={(e) => setFilterMaxCapacity(e.target.value)}
-                      className="w-full rounded-md border border-slate-300 px-4 py-3 text-sm"
+                      className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm shadow-sm transition focus:border-teal-500 focus:ring-2 focus:ring-teal-100"
                     />
                   </div>
                 </div>
