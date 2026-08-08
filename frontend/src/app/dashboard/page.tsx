@@ -94,12 +94,29 @@ export default function UserDashboard() {
   }
 
   function buildVenueFilters() {
-    const filters: Record<string, string> = {};
+    const filters: Record<string, string | number> = {};
     if (filterVenueType) filters.venue_type = filterVenueType;
-    if (filterMinPrice) filters.min_price = filterMinPrice;
-    if (filterMaxPrice) filters.max_price = filterMaxPrice;
-    if (filterMinCapacity) filters.min_capacity = filterMinCapacity;
-    if (filterMaxCapacity) filters.max_capacity = filterMaxCapacity;
+
+    const minPrice = filterMinPrice.trim();
+    if (minPrice !== "" && !Number.isNaN(Number(minPrice))) {
+      filters.min_price = Number(minPrice);
+    }
+
+    const maxPrice = filterMaxPrice.trim();
+    if (maxPrice !== "" && !Number.isNaN(Number(maxPrice))) {
+      filters.max_price = Number(maxPrice);
+    }
+
+    const minCapacity = filterMinCapacity.trim();
+    if (minCapacity !== "" && !Number.isNaN(Number(minCapacity))) {
+      filters.min_capacity = Number(minCapacity);
+    }
+
+    const maxCapacity = filterMaxCapacity.trim();
+    if (maxCapacity !== "" && !Number.isNaN(Number(maxCapacity))) {
+      filters.max_capacity = Number(maxCapacity);
+    }
+
     if (filterDate) filters.date = filterDate;
     return filters;
   }
