@@ -47,13 +47,16 @@ class CreateCheckoutSessionView(APIView):
                 payment_method_types=["card"],
                 line_items=[{
                     "price_data": {
-                        "currency": "inr",  # 👈 CHANGED FROM "usd" TO "inr"
+                        "currency": settings.STRIPE_CURRENCY,
                         "product_data": {"name": f"Booking: {booking.venue.name}"},
                         "unit_amount": amount_cents,
                     },
                     "quantity": 1,
                 }],
-                billing_address_collection="auto", # or "required"
+                billing_address_collection="required",
+                shipping_address_collection={"allowed_countries": ["IN", "US"]},
+                phone_number_collection={"enabled": True},
+                customer_email=booking.user.email if hasattr(booking, "user") else None,
                 metadata={"booking_id": str(booking.id)},
                 success_url=f"{settings.FRONTEND_URL}/dashboard?payment=success&booking_id={booking.id}",
                 cancel_url=f"{settings.FRONTEND_URL}/dashboard?payment=cancelled",
