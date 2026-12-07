@@ -54,6 +54,15 @@ export default function UserDashboard() {
   const [bookingModalOpen, setBookingModalOpen] = useState(false);
   const [bookingVenueId, setBookingVenueId] = useState<number | null>(null);
   const [bookingDate, setBookingDate] = useState("");
+  const [filterVenueType, setFilterVenueType] = useState("");
+  const [filterMinPrice, setFilterMinPrice] = useState("");
+  const [filterMaxPrice, setFilterMaxPrice] = useState("");
+  const [filterMinCapacity, setFilterMinCapacity] = useState("");
+  const [filterMaxCapacity, setFilterMaxCapacity] = useState("");
+  const [filterDate, setFilterDate] = useState("");
+  const [venueTypes, setVenueTypes] = useState<string[]>([]);
+  const [filtersApplied, setFiltersApplied] = useState(false);
+  const [filterError, setFilterError] = useState("");
   const router = useRouter();
   const searchParams = useSearchParams();
   const [bookingStart, setBookingStart] = useState("10:00");
@@ -69,10 +78,70 @@ export default function UserDashboard() {
     return `${API_URL}${imagePath.startsWith("/") ? "" : "/"}${imagePath}`;
   };
 
-  async function loadAllVenues() {
-    const res = await api.get("/venues/public/");
+  async function loadAllVenues(params: Record<string, string | number | undefined> = {}) {
+    const res = await api.get("/venues/public/", { params });
     setVenues(res.data.results ?? res.data);
     setNearMeActive(false);
+  }
+
+  async function loadVenueTypes() {
+    try {
+      const res = await api.get("/venues/public/types/");
+      setVenueTypes(res.data);
+    } catch {
+      setVenueTypes([]);
+    }
+  }
+
+  function buildVenueFilters() {
+    const filters: Record<string, string | number> = {};
+    if (filterVenueType) filters.venue_type = filterVenueType;
+
+    const minPrice = filterMinPrice.trim();
+    if (minPrice !== "" && !Number.isNaN(Number(minPrice))) {
+      filters.min_price = Number(minPrice);
+    }
+
+    const maxPrice = filterMaxPrice.trim();
+    if (maxPrice !== "" && !Number.isNaN(Number(maxPrice))) {
+      filters.max_price = Number(maxPrice);
+    }
+
+    const minCapacity = filterMinCapacity.trim();
+    if (minCapacity !== "" && !Number.isNaN(Number(minCapacity))) {
+      filters.min_capacity = Number(minCapacity);
+    }
+
+    const maxCapacity = filterMaxCapacity.trim();
+    if (maxCapacity !== "" && !Number.isNaN(Number(maxCapacity))) {
+      filters.max_capacity = Number(maxCapacity);
+    }
+
+    if (filterDate) filters.date = filterDate;
+    return filters;
+  }
+
+  async function applyFilters() {
+    const filters = buildVenueFilters();
+    if (Object.keys(filters).length === 0) {
+      setFilterError("Enter at least one filter value before applying.");
+      return;
+    }
+    setFilterError("");
+    await loadAllVenues(filters);
+    setFiltersApplied(true);
+  }
+
+  async function clearFilters() {
+    setFilterVenueType("");
+    setFilterMinPrice("");
+    setFilterMaxPrice("");
+    setFilterMinCapacity("");
+    setFilterMaxCapacity("");
+    setFilterDate("");
+    setFilterError("");
+    await loadAllVenues();
+    setFiltersApplied(true);
   }
 
   async function loadBookings() {
@@ -82,8 +151,8 @@ export default function UserDashboard() {
 
   useEffect(() => {
     if (!ready) return;
-    loadAllVenues();
     loadBookings();
+    loadVenueTypes();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready]);
 
@@ -251,57 +320,155 @@ export default function UserDashboard() {
                 📍 {locating ? "Finding your location..." : "Search near me"}
               </button>
               {nearMeActive && (
-                <button onClick={loadAllVenues} className="text-sm text-teal-600 hover:underline">Clear (show all)</button>
+                <button onClick={() => loadAllVenues()} className="text-sm text-teal-600 hover:underline">Clear (show all)</button>
               )}
               {locationError && <span className="text-sm text-red-600">{locationError}</span>}
             </div>
 
-            <div className="grid gap-4 sm:grid-cols-2">
-              {venues.length === 0 && (
-                <p className="text-slate-500 text-sm">
-                  {nearMeActive ? "No approved venues within 25km." : "No approved venues yet — check back soon."}
-                </p>
-              )}
-              {venues.map((v) => (
-                <div key={v.id} className="bg-white border border-slate-200 rounded-lg overflow-hidden shadow-sm">
-                  <div className="h-72 overflow-hidden bg-slate-100">
-                    {v.images?.[0]?.image ? (
-                      <img
-                        src={getVenueImageUrl(v.images[0].image)}
-                        alt={v.name}
-                        className="h-full w-full object-cover"
-                      />
-                    ) : (
-                      <div className="flex h-full items-center justify-center text-slate-400">
-                        No photo available
-                      </div>
-                    )}
+            <div className="grid gap-4 mb-6 sm:grid-cols-2 lg:grid-cols-3">
+              <div className="space-y-2 bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
+                <h2 className="text-sm font-semibold text-slate-900">Filter venues</h2>
+                <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 xl:grid-cols-3">
+                  <div className="space-y-3 rounded-2xl bg-slate-50 p-4 shadow-sm">
+                    <label className="block text-sm font-medium text-slate-700">Type</label>
+                    <select
+                      value={filterVenueType}
+                      onChange={(e) => setFilterVenueType(e.target.value)}
+                      className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm shadow-sm transition focus:border-teal-500 focus:ring-2 focus:ring-teal-100"
+                    >
+                      <option value="">All types</option>
+                      {venueTypes.map((type) => (
+                        <option key={type} value={type}>{type}</option>
+                      ))}
+                    </select>
                   </div>
-                  <div className="p-4">
-                    <div className="flex justify-between items-start gap-3">
-                      <div>
-                        <h3 className="font-semibold text-slate-900">{v.name}</h3>
-                        <p className="text-sm text-slate-500 mt-1">{v.city} · {v.venue_type}</p>
-                      </div>
-                      {v.distance_km !== undefined && (
-                        <span className="text-xs font-medium px-2 py-1 rounded-full bg-teal-50 text-teal-700">{v.distance_km} km away</span>
-                      )}
-                    </div>
-                    <div className="mt-4 grid gap-2 sm:grid-cols-2">
-                      <div className="rounded-md bg-slate-50 px-3 py-2 text-xs font-medium text-slate-600">
-                        ₹{v.price_per_hour}/hr
-                      </div>
-                      <div className="rounded-md bg-slate-50 px-3 py-2 text-xs font-medium text-slate-600">
-                        Up to {v.capacity} guests
-                      </div>
-                    </div>
-                    <button onClick={() => bookVenue(v.id)} className="mt-4 w-full bg-teal-600 hover:bg-teal-700 text-white text-sm font-medium py-2 rounded-md">
-                      Book this venue
-                    </button>
+
+                  <div className="space-y-3 rounded-2xl bg-slate-50 p-4 shadow-sm">
+                    <label className="block text-sm font-medium text-slate-700">Date</label>
+                    <input
+                      type="date"
+                      value={filterDate}
+                      onChange={(e) => setFilterDate(e.target.value)}
+                      className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm shadow-sm transition focus:border-teal-500 focus:ring-2 focus:ring-teal-100"
+                    />
+                  </div>
+
+                  <div className="space-y-3 rounded-2xl bg-slate-50 p-4 shadow-sm">
+                    <label className="block text-sm font-medium text-slate-700">Min price</label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={filterMinPrice}
+                      onChange={(e) => setFilterMinPrice(e.target.value)}
+                      className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm shadow-sm transition focus:border-teal-500 focus:ring-2 focus:ring-teal-100"
+                    />
+                  </div>
+
+                  <div className="space-y-3 rounded-2xl bg-slate-50 p-4 shadow-sm">
+                    <label className="block text-sm font-medium text-slate-700">Max price</label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={filterMaxPrice}
+                      onChange={(e) => setFilterMaxPrice(e.target.value)}
+                      className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm shadow-sm transition focus:border-teal-500 focus:ring-2 focus:ring-teal-100"
+                    />
+                  </div>
+
+                  <div className="space-y-3 rounded-2xl bg-slate-50 p-4 shadow-sm">
+                    <label className="block text-sm font-medium text-slate-700">Min capacity</label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={filterMinCapacity}
+                      onChange={(e) => setFilterMinCapacity(e.target.value)}
+                      className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm shadow-sm transition focus:border-teal-500 focus:ring-2 focus:ring-teal-100"
+                    />
+                  </div>
+
+                  <div className="space-y-3 rounded-2xl bg-slate-50 p-4 shadow-sm">
+                    <label className="block text-sm font-medium text-slate-700">Max capacity</label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={filterMaxCapacity}
+                      onChange={(e) => setFilterMaxCapacity(e.target.value)}
+                      className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm shadow-sm transition focus:border-teal-500 focus:ring-2 focus:ring-teal-100"
+                    />
                   </div>
                 </div>
-              ))}
+
+                <div className="flex gap-2 pt-3">
+                  <button
+                    onClick={applyFilters}
+                    className="flex-1 rounded-md bg-teal-600 px-3 py-2 text-sm font-medium text-white hover:bg-teal-700"
+                  >
+                    Apply
+                  </button>
+                  <button
+                    onClick={clearFilters}
+                    className="flex-1 rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                  >
+                    Clear filters
+                  </button>
+                </div>
+                {filterError && <p className="text-sm text-red-600 pt-2">{filterError}</p>}
+              </div>
             </div>
+
+            {(!filtersApplied && !nearMeActive) ? (
+              <p className="text-slate-500 text-sm">
+                Enter one or more filter values and click Apply to see matching venues with photos.
+              </p>
+            ) : (
+              <div className="grid gap-4 sm:grid-cols-2">
+                {venues.length === 0 ? (
+                  <p className="text-slate-500 text-sm">
+                    {nearMeActive ? "No approved venues within 25km." : "No approved venues yet — check back soon."}
+                  </p>
+                ) : (
+                  venues.map((v) => (
+                    <div key={v.id} className="bg-white border border-slate-200 rounded-lg overflow-hidden shadow-sm">
+                      <div className="h-72 overflow-hidden bg-slate-100">
+                        {v.images?.[0]?.image ? (
+                          <img
+                            src={getVenueImageUrl(v.images[0].image)}
+                            alt={v.name}
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          <div className="flex h-full items-center justify-center text-slate-400">
+                            No photo available
+                          </div>
+                        )}
+                      </div>
+                      <div className="p-4">
+                        <div className="flex justify-between items-start gap-3">
+                          <div>
+                            <h3 className="font-semibold text-slate-900">{v.name}</h3>
+                            <p className="text-sm text-slate-500 mt-1">{v.city} · {v.venue_type}</p>
+                          </div>
+                          {v.distance_km !== undefined && (
+                            <span className="text-xs font-medium px-2 py-1 rounded-full bg-teal-50 text-teal-700">{v.distance_km} km away</span>
+                          )}
+                        </div>
+                        <div className="mt-4 grid gap-2 sm:grid-cols-2">
+                          <div className="rounded-md bg-slate-50 px-3 py-2 text-xs font-medium text-slate-600">
+                            ₹{v.price_per_hour}/hr
+                          </div>
+                          <div className="rounded-md bg-slate-50 px-3 py-2 text-xs font-medium text-slate-600">
+                            Up to {v.capacity} guests
+                          </div>
+                        </div>
+                        <button onClick={() => bookVenue(v.id)} className="mt-4 w-full bg-teal-600 hover:bg-teal-700 text-white text-sm font-medium py-2 rounded-md">
+                          Book this venue
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
           </>
         )}
 

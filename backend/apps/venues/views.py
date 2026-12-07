@@ -1,4 +1,7 @@
 import math
+from decimal import Decimal, InvalidOperation
+
+import django_filters
 from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework import viewsets, permissions, filters, parsers
 from rest_framework.decorators import action
@@ -6,6 +9,44 @@ from rest_framework.response import Response
 from apps.core.permissions import IsVenueOwner, IsOwnerOfObject, IsAdmin
 from .models import Venue, VenueImage
 from .serializers import VenueSerializer, VenueImageSerializer
+
+
+class VenueFilter(django_filters.FilterSet):
+    venue_type = django_filters.CharFilter(field_name="venue_type", lookup_expr="iexact")
+    min_price = django_filters.NumberFilter(method="filter_min_price")
+    max_price = django_filters.NumberFilter(method="filter_max_price")
+    min_capacity = django_filters.NumberFilter(field_name="capacity", lookup_expr="gte")
+    max_capacity = django_filters.NumberFilter(field_name="capacity", lookup_expr="lte")
+    date = django_filters.DateFilter(method="filter_booked_date")
+
+    class Meta:
+        model = Venue
+        fields = [
+            "venue_type",
+            "city",
+            "min_price",
+            "max_price",
+            "min_capacity",
+            "max_capacity",
+            "date",
+        ]
+
+    def filter_min_price(self, queryset, name, value):
+        try:
+            price = Decimal(value)
+        except (TypeError, InvalidOperation):
+            return queryset
+        return queryset.filter(price_per_hour__gte=price)
+
+    def filter_max_price(self, queryset, name, value):
+        try:
+            price = Decimal(value)
+        except (TypeError, InvalidOperation):
+            return queryset
+        return queryset.filter(price_per_hour__lte=price)
+
+    def filter_booked_date(self, queryset, name, value):
+        return queryset.exclude(bookings__date=value)
 
 
 def haversine_km(lat1, lon1, lat2, lon2):
@@ -23,12 +64,18 @@ class PublicVenueViewSet(viewsets.ReadOnlyModelViewSet):
     serializer_class = VenueSerializer
     permission_classes = [permissions.IsAuthenticated]
     filter_backends = [DjangoFilterBackend, filters.SearchFilter, filters.OrderingFilter]
-    filterset_fields = ["venue_type", "city", "capacity"]
+    filterset_class = VenueFilter
     search_fields = ["name", "city", "description"]
     ordering_fields = ["price_per_hour", "capacity", "created_at"]
 
     def get_queryset(self):
         return Venue.objects.filter(status=Venue.Status.APPROVED)
+
+    @action(detail=False, methods=["get"])
+    def types(self, request):
+        """Return all approved venue types for dropdown selection."""
+        types = Venue.objects.filter(status=Venue.Status.APPROVED).values_list("venue_type", flat=True).distinct().order_by("venue_type")
+        return Response(list(types))
 
     @action(detail=False, methods=["get"])
     def nearby(self, request):
