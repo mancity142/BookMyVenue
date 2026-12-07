@@ -1,0 +1,260 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
+import { authenticate, createSession, destroySession, getCurrentUser, homeFor, type Role } from "@/lib/auth";
+import { AMENITIES, getDb, VENUE_TYPES } from "@/lib/db";
+import { hashPassword } from "@/lib/password";
+import { getVenueById } from "@/lib/queries";
+import {
+  cancelBooking,
+  createBookingRequest,
+  emailTaken,
+  respondToBooking,
+  validateBookingRequest,
+  validateRegistration,
+} from "@/lib/rules";
+import { uploadVenuePhoto } from "@/lib/storage";
+
+function text(form: FormData, key: string): string {
+  const value = form.get(key);
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function fail(path: string, message: string): never {
+  const separator = path.includes("?") ? "&" : "?";
+  redirect(`${path}${separator}error=${encodeURIComponent(message)}`);
+}
+
+function slugify(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 60) || "venue";
+}
+
+export async function registerAction(form: FormData) {
+  const name = text(form, "name");
+  const email = text(form, "email").toLowerCase();
+  const password = text(form, "password");
+  const role = text(form, "role") === "owner" ? "owner" : "renter";
+
+  const validation = validateRegistration({ name, email, password });
+  if (!validation.ok) fail("/register", validation.message);
+
+  const db = getDb();
+  if (emailTaken(db, email)) {
+    fail("/register", "An account with that email already exists. Try signing in.");
+  }
+
+  const result = db
+    .prepare("INSERT INTO users (name, email, password_hash, role) VALUES (?, ?, ?, ?)")
+    .run(name, email, hashPassword(password), role);
+
+  await createSession(Number(result.lastInsertRowid));
+  redirect(homeFor(role as Role));
+}
+
+export async function loginAction(form: FormData) {
+  const email = text(form, "email");
+  const password = text(form, "password");
+  const next = text(form, "next");
+
+  const user = await authenticate(email, password);
+  if (!user) fail(`/login${next ? `?next=${encodeURIComponent(next)}` : ""}`, "Email or password is incorrect.");
+
+  await createSession(user.id);
+  redirect(next.startsWith("/") ? next : homeFor(user.role));
+}
+
+export async function logoutAction() {
+  await destroySession();
+  redirect("/");
+}
+
+export async function createBookingAction(form: FormData) {
+  const user = await getCurrentUser();
+  const slug = text(form, "slug");
+  if (!user) redirect(`/login?next=${encodeURIComponent(`/venues/${slug}`)}`);
+  if (user.role !== "renter") fail(`/venues/${slug}`, "Sign in with a guest account to book a venue.");
+
+  const venue = getVenueById(Number(text(form, "venueId")));
+  if (!venue || venue.status !== "approved") fail("/venues", "That venue is not available for booking.");
+
+  const date = text(form, "date");
+  const slot = text(form, "slot");
+  const guests = Number(text(form, "guests"));
+
+  const validation = validateBookingRequest({ date, slot, guests }, venue);
+  if (!validation.ok) fail(`/venues/${slug}`, validation.message);
+
+  const db = getDb();
+  const created = createBookingRequest(db, {
+    venueId: venue.id,
+    renterId: user.id,
+    date,
+    slot,
+    guests,
+    total: venue.price,
+    note: text(form, "note"),
+  });
+  if (!created.ok) fail(`/venues/${slug}?date=${date}`, created.message);
+
+  revalidatePath("/dashboard");
+  revalidatePath("/owner");
+  redirect("/dashboard?booked=1");
+}
+
+export async function cancelBookingAction(form: FormData) {
+  const user = await getCurrentUser();
+  if (!user) redirect("/login");
+
+  const bookingId = Number(text(form, "bookingId"));
+  const result = cancelBooking(getDb(), bookingId, user.id);
+  if (!result.ok) fail("/dashboard", result.message);
+
+  revalidatePath("/dashboard");
+  revalidatePath("/owner");
+  redirect("/dashboard?cancelled=1");
+}
+
+export async function respondToBookingAction(form: FormData) {
+  const user = await getCurrentUser();
+  if (!user || user.role !== "owner") redirect("/login");
+
+  const bookingId = Number(text(form, "bookingId"));
+  const decision = text(form, "decision") === "accept" ? "accept" : "decline";
+
+  const result = respondToBooking(getDb(), bookingId, user.id, decision);
+  if (!result.ok) fail("/owner", result.message);
+
+  revalidatePath("/owner");
+  revalidatePath("/dashboard");
+  redirect("/owner?answered=1");
+}
+
+const FALLBACK_IMAGES: Record<string, string> = {
+  "Banquet hall": "/venues/banquet-hall.jpg",
+  Rooftop: "/venues/rooftop-terrace.jpg",
+  "Creative studio": "/venues/art-studio.jpg",
+  Auditorium: "/venues/community-hall.jpg",
+  "Community hall": "/venues/community-hall.jpg",
+  "Outdoor lawn": "/venues/garden-lawn.jpg",
+};
+
+async function saveUpload(file: File | null): Promise<string | null> {
+  if (!file || file.size === 0) return null;
+
+  const uploaded = await uploadVenuePhoto(file);
+  if (uploaded && !uploaded.ok) {
+    fail("/owner/venues/new", uploaded.message);
+  }
+  return uploaded?.url ?? null;
+}
+
+export async function createVenueAction(form: FormData) {
+  const user = await getCurrentUser();
+  if (!user || user.role !== "owner") redirect("/login?next=/owner/venues/new");
+
+  const name = text(form, "name");
+  const tagline = text(form, "tagline");
+  const description = text(form, "description");
+  const type = text(form, "type");
+  const city = text(form, "city");
+  const address = text(form, "address");
+  const capacity = Number(text(form, "capacity"));
+  const price = Number(text(form, "price"));
+
+  if (name.length < 3) fail("/owner/venues/new", "Give your venue a name of at least 3 characters.");
+  if (tagline.length < 8) fail("/owner/venues/new", "Add a one-line tagline (at least 8 characters).");
+  if (description.length < 40) fail("/owner/venues/new", "Describe the space in at least 40 characters.");
+  if (!VENUE_TYPES.includes(type as (typeof VENUE_TYPES)[number])) fail("/owner/venues/new", "Choose a venue type.");
+  if (!city) fail("/owner/venues/new", "Enter the city.");
+  if (address.length < 8) fail("/owner/venues/new", "Enter a full address so guests can find you.");
+  if (!Number.isFinite(capacity) || capacity < 1 || capacity > 5000) fail("/owner/venues/new", "Capacity must be between 1 and 5000.");
+  if (!Number.isFinite(price) || price < 500) fail("/owner/venues/new", "Price per slot must be at least ₹500.");
+
+  const amenities = form
+    .getAll("amenities")
+    .filter((value): value is string => typeof value === "string")
+    .filter((value) => AMENITIES.includes(value as (typeof AMENITIES)[number]));
+
+  const uploaded = await saveUpload(form.get("photo") as File | null);
+  const image = uploaded ?? FALLBACK_IMAGES[type] ?? "/venues/community-hall.jpg";
+
+  const db = getDb();
+  let slug = slugify(name);
+  const taken = db.prepare("SELECT 1 FROM venues WHERE slug = ?");
+  let suffix = 2;
+  const base = slug;
+  while (taken.get(slug)) {
+    slug = `${base}-${suffix++}`;
+  }
+
+  db.prepare(
+    `INSERT INTO venues (owner_id, slug, name, tagline, description, type, city, address,
+                        capacity, price_per_slot, amenities, image, status)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
+  ).run(
+    user.id,
+    slug,
+    name,
+    tagline,
+    description,
+    type,
+    city,
+    address,
+    Math.round(capacity),
+    Math.round(price),
+    JSON.stringify(amenities),
+    image,
+  );
+
+  revalidatePath("/owner");
+  revalidatePath("/admin");
+  redirect("/owner?submitted=1");
+}
+
+export async function moderateVenueAction(form: FormData) {
+  const user = await getCurrentUser();
+  if (!user || user.role !== "admin") redirect("/login?next=/admin");
+
+  const venueId = Number(text(form, "venueId"));
+  const decision = text(form, "decision");
+  if (decision !== "approve" && decision !== "reject") fail("/admin", "Unknown decision.");
+
+  getDb()
+    .prepare("UPDATE venues SET status = ? WHERE id = ?")
+    .run(decision === "approve" ? "approved" : "rejected", venueId);
+
+  revalidatePath("/admin");
+  revalidatePath("/venues");
+  redirect("/admin?moderated=1");
+}
+
+export async function reviewAction(form: FormData) {
+  const user = await getCurrentUser();
+  const slug = text(form, "slug");
+  if (!user) redirect(`/login?next=${encodeURIComponent(`/venues/${slug}`)}`);
+
+  const venueId = Number(text(form, "venueId"));
+  const rating = Number(text(form, "rating"));
+  const comment = text(form, "comment");
+
+  if (!getVenueById(venueId)) fail("/venues", "That venue no longer exists.");
+  if (!Number.isInteger(rating) || rating < 1 || rating > 5) fail(`/venues/${slug}`, "Choose a rating from 1 to 5 stars.");
+  if (comment.length < 10) fail(`/venues/${slug}`, "Write at least 10 characters about your experience.");
+
+  getDb()
+    .prepare(
+      `INSERT INTO reviews (venue_id, user_id, rating, comment)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT (venue_id, user_id)
+       DO UPDATE SET rating = excluded.rating, comment = excluded.comment`,
+    )
+    .run(venueId, user.id, rating, comment.slice(0, 600));
+
+  revalidatePath(`/venues/${slug}`);
+  redirect(`/venues/${slug}?reviewed=1`);
+}
