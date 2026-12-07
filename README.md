@@ -236,3 +236,22 @@ booking" or "process a batch of payouts nightly."
   after switching `DB_ENGINE`.
 - **Stripe endpoints return 501**: expected until you add
   `STRIPE_SECRET_KEY` — see section 6.
+
+---
+
+## Phase 1 MVP (new, self-contained)
+
+`mvp/` contains the Phase 1 MVP as a standalone Next.js + SQLite product: guest and owner
+accounts, moderated venue listings, search filters, three-slot availability, booking requests with
+double-booking protection, owner accept/decline, reviews and admin moderation.
+
+It is independent of the legacy `backend/` (Django) and `frontend/` (Next.js) code above, which
+is left untouched.
+
+```bash
+cd mvp
+npm install
+npm run dev
+```
+
+See [`mvp/README.md`](mvp/README.md) for the full walkthrough, demo accounts and data model.
