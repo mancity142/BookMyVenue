@@ -1,257 +1,350 @@
-# BookMyVenue — Full MVP
+# BookMyVenue — venue booking platform
 
-Django REST API backend + Next.js/Tailwind frontend, three roles (User, Venue
-Owner, Admin), JWT auth + Google Sign-In, venue approval workflow, location
-search, image uploads, and Stripe payments (Checkout + Connect payouts).
+A free, open marketplace for community spaces: banquet halls, rooftops, cafés, studios,
+community halls and lawns that sit empty for most of the week.
 
-**Everything below has been tested end-to-end** before packaging — including
-the duplicate-username bug fix, Stripe endpoints degrading gracefully without
-keys configured, and a real image upload.
+This repository started as the Phase 1 MVP and now carries the booking-platform core: accounts,
+listings, multi-slot availability, an owner-side booking flow, a JSON booking API with idempotency,
+Redis-backed slot locking, deposits, object storage and keyless maps. It runs with one command and
+no API keys. See [ARCHITECTURE.md](ARCHITECTURE.md) for the design and data model.
 
-## What's included
-
-```
-bookmyvenue/
-├── backend/     Django + DRF API (SQLite by default, Postgres-ready)
-└── frontend/    Next.js 16 + Tailwind, TypeScript
-```
-
-**Backend apps:**
-- `accounts` — custom User + roles, JWT login, Google Sign-In
-- `venues` — approval workflow, image uploads, nearby search
-- `bookings` — unique-slot booking, accept/decline/cancel
-- `payments` — Stripe Checkout, Stripe Connect payouts, webhook, disputes
-- `core` — shared permission classes
-
-**Frontend pages:**
-`/`, `/login` (+ Google button), `/register`, `/register-owner`,
-`/dashboard` (User), `/owner/dashboard` (Venue Owner), `/admin/dashboard` (Admin)
-
-## 1. Open in VS Code
-
-Unzip this folder, then **File → Open Folder** → select `bookmyvenue/`.
-
-## 2. Run the backend
-
-```bash
-cd backend
-python3 -m venv venv
-source venv/bin/activate        # macOS/Linux
-venv\Scripts\activate            # Windows
-
-pip install -r requirements.txt
-python manage.py migrate
-python manage.py runserver
-```
-
-API live at **http://localhost:8000**. SQLite by default, zero setup.
-
-### Switching to Postgres
-
-Edit `backend/.env`:
-```
-DB_ENGINE=postgres
-DB_NAME=bookmyvenue
-DB_USER=postgres
-DB_PASSWORD=your_password
-DB_HOST=localhost
-DB_PORT=5432
-```
-Install the driver and re-migrate:
-```bash
-pip install psycopg2-binary
-python manage.py migrate
-```
-
-### Creating an Admin user
-
-Admins never self-register through the public API — by design, so no
-random visitor can grant themselves platform-wide control. Instead, use the
-`create_admin` management command:
-
-```bash
-python manage.py create_admin
-```
-
-
-It'll interactively prompt for username, email, and password (hidden input,
-confirmed twice), validate uniqueness and password strength, and reject bad
-input with clear errors instead of a raw crash.
-
-For scripts/CI, skip the prompts:
-```bash
-python manage.py create_admin --username admin1 --email admin@bookmyvenue.com --password "YourStrongPassword123!" --noinput
-```
-
-This is separate from Django's own `is_staff`/`createsuperuser` — see
-section 8 below on that distinction.
-
-## 3. Run the frontend
-
-```bash
-cd frontend
-npm install
-npm run dev
-```
-Live at **http://localhost:3000**.
-
-## 4. Try the core flow
-
-1. `/register-owner` — create a Venue Owner account.
-2. Log in as owner → **Add venue** → submit (starts `PENDING`).
-3. Log in as your Admin user → `/admin/dashboard` → **Pending approval** → Approve.
-4. `/register` — create a regular User account.
-5. Log in as User → **Browse venues** → Book the approved venue.
-6. Log in as Owner → **Bookings** → Accept it (moves to `AWAITING_PAYMENT`).
-7. Log in as User → **My bookings** → **Pay now** (see section 6 for enabling Stripe).
-
-Every role boundary is enforced server-side (DRF permission classes), not
-just hidden in the UI.
-
-## 5. Location: venue pinning + "search near me"
-
-No paid Google Maps key needed — uses the browser's free Geolocation API +
-a Haversine distance filter on the backend.
-
-- **Owner** — "Add venue" tab → **"Use my current location"** button.
-- **User** — Browse tab → **"Search near me"** button → calls
-  `GET /api/v1/venues/public/nearby/?lat=<lat>&lng=<lng>&radius_km=25`.
-
-**Upgrading to full Google Maps** (interactive pin-drop, address autocomplete)
-is a drop-in frontend swap later — add a billed Maps JS API + Places key,
-replace the lat/lng inputs with `@vis.gl/react-google-maps`. The backend
-endpoint doesn't need to change.
-
-## 6. Stripe payments
-
-Wired in for both the User payment flow and Owner payouts. **Without keys
-configured, every Stripe endpoint returns a clear `501` instead of crashing**
-— the rest of the app works fully either way.
-
-**To enable it:**
-1. Get test keys from https://dashboard.stripe.com/test/apikeys
-2. Add to `backend/.env`:
-   ```
-   STRIPE_SECRET_KEY=sk_test_...
-   STRIPE_PUBLISHABLE_KEY=pk_test_...
-   ```
-3. For webhooks (booking confirmation + dispute tracking), install the
-   [Stripe CLI](https://stripe.com/docs/stripe-cli) and run:
-   ```bash
-   stripe listen --forward-to localhost:8000/api/v1/payments/webhook/
-   ```
-   Copy the `whsec_...` it prints into `STRIPE_WEBHOOK_SECRET` in `.env`.
-
-**How the flow works:**
-- User books a venue → `PENDING`
-- Owner accepts → `AWAITING_PAYMENT`
-- User clicks **Pay now** → redirected to Stripe Checkout
-- On success, Stripe's webhook fires → booking flips to `CONFIRMED`
-- Owner can click **"Set up payouts"** in their dashboard header → Stripe
-  Connect Express onboarding, so they can actually receive money later
-- If a customer disputes a charge, it shows up automatically in
-  **Admin → Disputes**
-
-## 7. Redis & Django Q (caching + background tasks)
-
-**Wired in, but requires zero extra setup to run** — Django Q defaults to
-using the database itself as its task broker (no Redis needed), and the
-cache falls back to in-memory automatically.
-
-To turn on real Redis (recommended before production, optional for local dev):
-1. Run Redis locally (`docker run -p 6379:6379 -d redis` is the easiest way).
-2. Set in `backend/.env`:
-   ```
-   REDIS_URL=redis://localhost:6379/0
-   ```
-3. Restart the server — caching and the task queue automatically switch to Redis.
-
-**To actually run the background worker** (needed for any async tasks you add later):
-```bash
-python manage.py qcluster
-```
-Nothing currently requires this running for the MVP to work — it's there
-and ready for when you add things like "send confirmation email after
-booking" or "process a batch of payouts nightly."
-
-## 8. Viewing the database
-
-- **Easiest — Django Admin**: create a superuser (`python manage.py createsuperuser`),
-  visit `http://127.0.0.1:8000/admin/`. Note: this is Django's *own* staff
-  login system, separate from your app's User/Owner/Admin roles — see the
-  distinction below.
-- **Visual DB browser**: [DB Browser for SQLite](https://sqlitebrowser.org/)
-  (or `pgAdmin` if using Postgres), or the "SQLite Viewer" VS Code extension.
-- **Command line**:
-  ```bash
-  python manage.py shell -c "from apps.accounts.models import User; [print(u.username, u.role) for u in User.objects.all()]"
-  ```
-
-**Two separate "admin" concepts, easy to confuse:**
-- Django's `is_staff`/`is_superuser` → only controls access to the `/admin/`
-  developer GUI. Not seen by real end users.
-- Your app's `role='ADMIN'` field → the actual product role, used at
-  `localhost:3000/login` → `/admin/dashboard`. This is what matters for the
-  real app.
-
-## 9. Google Sign-In (User accounts only)
-
-1. [Google Cloud Console](https://console.cloud.google.com/) → **Credentials**
-   → **Create Client → Web application**.
-2. Authorized JavaScript origin: `http://localhost:3000`.
-3. Copy the Client ID into both:
-   - `backend/.env`: `GOOGLE_CLIENT_ID=...`
-   - `frontend/.env.local`: `NEXT_PUBLIC_GOOGLE_CLIENT_ID=...`
-4. Restart both servers. The button appears automatically; hidden if blank.
-
-## What's real vs. what's next
-
-**Real and tested right now:**
-- JWT auth, all 3 registration/login flows, with proper duplicate
-  username/email validation (no more raw 500 crashes)
-- Google Sign-In for Users
-- Venue approval workflow, owner-scoped CRUD
-- **Image uploads** for venues (owner-only, tested with a real PNG)
-- **Location pinning + "search near me"** (Haversine, no paid API needed)
-- Booking flow with a DB-level unique-slot constraint
-- **Stripe Checkout** for booking payment, **Stripe Connect** for owner
-  payouts, **webhook** handling for payment confirmation + disputes —
-  all gracefully disabled (clear 501, not a crash) until you add real keys
-- **Redis + Django Q** wired in with automatic fallback (DB broker, in-memory
-  cache) so nothing extra to install for local dev
-
-**Still to wire up if you want it:**
-- Full Google Maps UI (optional upgrade — see section 5)
-- Email notifications (e.g. "your booking was accepted") — natural fit for
-  a Django Q task once you add an email backend
-- `drf-spectacular` for auto-generated API docs
-
-## Troubleshooting
-
-- **CORS errors**: confirm `backend/.env` has
-  `CORS_ALLOWED_ORIGINS=http://localhost:3000,http://127.0.0.1:3000`.
-- **401s that don't refresh**: check `localStorage` in DevTools for
-  `access_token` / `refresh_token`.
-- **"relation does not exist" on Postgres**: re-run `python manage.py migrate`
-  after switching `DB_ENGINE`.
-- **Stripe endpoints return 501**: expected until you add
-  `STRIPE_SECRET_KEY` — see section 6.
+> Phase 1 rule from the project brief: anyone can contribute in any stack — if it is good, we
+> merge it. See [Contributing](#contributing) for the branch + PR workflow.
 
 ---
 
-## Phase 1 MVP (new, self-contained)
+## What it does
 
-`mvp/` contains the Phase 1 MVP as a standalone Next.js + SQLite product: guest and owner
-accounts, moderated venue listings, search filters, three-slot availability, booking requests with
-double-booking protection, owner accept/decline, reviews and admin moderation.
+**For guests**
 
-It is independent of the legacy `backend/` (Django) and `frontend/` (Next.js) code above, which
-is left untouched.
+- Browse every approved venue with photos, capacity, per-slot price and amenities
+- Filter by city, space type, minimum guests, maximum price, amenity and sort order
+- See a 7-day availability grid per venue — morning, afternoon and evening slots
+- Request one or more slots for the same day in a single request, with guest count and a note
+- See each venue on an OpenStreetMap map, and sort search results by distance from a point
+- Track requests and bookings in a guest dashboard, cancel when plans change
+- Leave a star rating and a review on any live venue (guest accounts only)
+
+**For venue owners**
+
+- Publish a listing with photos, description, capacity, price and amenities
+- Every new listing enters a moderation queue before it appears in search
+- Accept or decline a whole multi-slot request; confirmed bookings block those slots
+- See live listings, pending requests, confirmed bookings and confirmed revenue at a glance
+
+**For moderators**
+
+- Review the listing queue and approve or reject submissions
+- Platform stats: live venues, pending listings, owner/guest counts, bookings, confirmed GMV
+- Recent booking activity across the marketplace
+
+### Booking rules (enforced server-side)
+
+| Rule | Where |
+| --- | --- |
+| One live booking per venue + date + slot | SQLite partial unique index **and** an explicit check in the action |
+| Slot must be one of the three standard slots | `createBookingAction` |
+| Date must be today or later | `createBookingAction` |
+| Guests must be between 1 and the venue capacity | `createBookingAction` |
+| Only guests (`renter`) can book; only the owning venue's owner can answer a request | `createBookingAction`, `respondToBookingAction` |
+| Only approved venues are visible publicly | `getVenueBySlug` + page guard |
+| Only admins can moderate; only owners can list venues | `requireUser` role checks in pages and actions |
+| One request holds 1–3 distinct slots on one date; the rows share a group and settle together | `validateSlotBooking`, `createBookingGroup` |
+| Retrying `POST /api/bookings` with the same `Idempotency-Key` returns the original booking | `src/lib/idempotency.ts` |
+| Concurrent requests for a slot are serialised by a Redis lock before the insert | `src/lib/slots.ts` |
+
+Server actions and the JSON API both call the same rule functions, so all of the above runs on the
+server — the UI never decides permissions, and neither entry point can drift from the other.
+
+### JSON API
+
+| Method | Route | Auth | Notes |
+| --- | --- | --- | --- |
+| GET | `/api/venues` | public | Filters plus `near=lat,lng` for distance sorting |
+| GET | `/api/venues/[slug]/availability?date=` | public | Slot states and per-slot price for one day |
+| GET | `/api/bookings` | session | Guest's requests as groups; `?scope=owner` for received ones |
+| POST | `/api/bookings` | session (guest) | Multi-slot request, requires `Idempotency-Key` |
 
 ```bash
-cd mvp
+curl -X POST http://127.0.0.1:3000/api/bookings \
+  -H 'content-type: application/json' \
+  -H 'idempotency-key: 3f0c1d2e-4b5a-4c6d-8e9f-10a1b2c3d4e5' \
+  -H 'cookie: bmv_session=…' \
+  -d '{"venueSlug":"the-amber-banquet","date":"2030-05-14","slots":["morning","evening"],"guests":25}'
+```
+
+A replay returns the stored `201` with `Idempotent-Replayed: true`; reusing a key with a different
+body is `409`. Validation errors are `422`, a taken or locked slot is `409`.
+
+### Seeded data
+
+On an empty database the seed creates 6 users, 8 venues (6 approved, 2 pending) across 6 cities, 2
+bookings and 3 reviews. The confirmed booking already has its settled ₹4,625 deposit. Venue
+addresses, cities and coordinates are real places; everything else is demo content.
+
+---
+
+## Stack
+
+- **Next.js 15** (App Router, React 19, server components + server actions)
+- **TypeScript** in strict mode
+- **SQLite** via `better-sqlite3` — zero setup, file-backed, seeded automatically
+- **Redis** via `ioredis` for distributed slot locks and a short availability cache, with an
+  in-process fallback so local development needs no server
+- **OpenStreetMap** embed and Nominatim geocoding — maps without an API key
+- **Hand-written CSS design system** (`src/app/globals.css`) — no UI framework to fight
+- **scrypt** password hashing and signed, httpOnly session cookies (`node:crypto`)
+
+No third-party accounts, no API keys, nothing to configure to run it locally.
+
+---
+
+## Quick start
+
+```bash
 npm install
 npm run dev
 ```
 
-See [`mvp/README.md`](mvp/README.md) for the full walkthrough, demo accounts and data model.
+Open <http://127.0.0.1:3000>. The database is created and seeded on first request at
+`data/bookmyvenue.db` (git-ignored).
+
+Other scripts:
+
+```bash
+npm test            # rule tests against an in-memory SQLite fixture
+npm run build       # production build (type checking included)
+npm run start       # serve the production build
+npm run typecheck   # tsc --noEmit
+```
+
+### Demo accounts
+
+Seeded with password `Password123!`
+
+| Role | Email |
+| --- | --- |
+| Guest | `renter@bookmyvenue.com` |
+| Venue owner | `owner@bookmyvenue.com` |
+| Venue owner | `dev@bookmyvenue.com` |
+| Moderator | `admin@bookmyvenue.com` |
+
+The seed also includes six live venues across six cities, two listings waiting in the moderation
+queue, three reviews and two bookings (one confirmed with its deposit settled) so every dashboard
+has something in it.
+
+### Try the full loop
+
+1. Sign in as `renter@bookmyvenue.com` → open a venue → request two slots at once.
+2. Sign in as that venue's owner (`owner@bookmyvenue.com` or `dev@bookmyvenue.com`) → **Owner
+   studio** → accept the request.
+3. Sign in as `admin@bookmyvenue.com` → approve a listing from the moderation queue.
+4. Try requesting the same slot twice — the second request is rejected with a clear message.
+
+---
+
+## Tests
+
+`npm test` runs 97 tests in 11 suites with Node's built-in test runner (`node:test`) via `tsx`,
+against a disposable in-memory SQLite database built from `tests/support/fixture.ts`. The demo seed
+is not touched.
+
+Business rules live in `src/lib/rules.ts` and are imported by both the server actions and the tests,
+so there is one implementation to keep honest:
+
+- A second live request for the same venue, date and slot is rejected (rule check **and** the
+  `bookings_live_slot` partial unique index)
+- Cancelling or declining frees the slot again; only the booking guest can cancel
+- Past dates, impossible calendar days, unknown slots and guest counts outside `1..capacity` are
+  rejected
+- One to three slots can be held by a single request; a clash on any slot rolls the whole group back
+- Slot locks expire, are released on failure, and only the owner token can release them
+- Availability caching, idempotency claims/replays/conflicts, haversine distance and geocoder
+  fallbacks
+- Only the owning venue's owner can answer a request, and only while it is pending
+- Pending and rejected listings stay out of search and 404 for guests, other owners and visitors,
+  while the owning venue and moderators can still preview them
+- Registration validation, case-insensitive duplicate email detection and scrypt password checks
+
+GitHub Actions (`.github/workflows/ci.yml`) runs `npm test` and `npm run build` on every pull
+request and on `main`.
+
+---
+
+## Project structure
+
+```
+src/
+├── app/
+│   ├── actions.ts              # all server actions (auth, bookings, venues, moderation, reviews)
+│   ├── page.tsx                # marketing home + search
+│   ├── venues/                 # browse + venue detail (availability, booking, reviews)
+│   ├── login/ register/        # auth screens
+│   ├── dashboard/              # guest bookings
+│   ├── owner/                  # owner studio + add-venue form
+│   ├── admin/                  # moderation queue + platform stats
+│   ├── api/                    # JSON API: venues, availability, bookings, payment webhook
+│   ├── layout.tsx globals.css  # shell and design system
+├── components/                 # header, footer, venue card, status badge
+└── lib/
+    ├── db.ts                   # schema + seed (single source of truth for slots/types/amenities)
+    ├── queries.ts              # read model (venues, bookings, reviews, stats)
+    ├── auth.ts                 # sessions, password verification, role guards
+    ├── idempotency.ts          # exactly-once keys for POST /api/bookings
+    ├── slots.ts                # Redis slot locks + availability cache (memory fallback)
+    ├── geo.ts                  # coordinates, haversine, OpenStreetMap helpers
+    ├── password.ts             # scrypt hashing
+    └── format.ts               # INR / date / slot formatting
+public/venues/                  # venue photography shipped with the demo
+data/                           # SQLite database at runtime (git-ignored)
+```
+
+### Data model
+
+```
+users (id, name, email, password_hash, role: renter|owner|admin)
+venues (id, owner_id → users, slug, name, tagline, description, type, city, address,
+        capacity, price_per_slot, amenities JSON, image, latitude, longitude,
+        status: pending|approved|rejected)
+bookings (id, venue_id, renter_id, date, slot, guests, total, group_id, note,
+          status: pending|confirmed|declined|cancelled,
+          payment_status: unpaid|authorised|paid|refunded)
+payments (id, booking_id UNIQUE, provider, reference UNIQUE, amount, status, paid_at)
+idempotency_keys (key + user_id PK, endpoint, request_hash, status, response)
+reviews (id, venue_id, user_id, rating 1–5, comment, UNIQUE(venue_id, user_id))
+```
+
+A multi-slot request is one row per slot sharing `group_id`; each row is priced per slot and keeps
+its own deposit.
+
+Slots are fixed blocks: **Morning 9:00–13:00**, **Afternoon 14:00–18:00**, **Evening 19:00–23:00**.
+
+---
+
+## Deployment notes
+
+The app is a single Next.js server with a local SQLite file, so it needs a host with a persistent
+filesystem (a VM, a Docker host, Fly.io with a volume, or a self-managed box).
+
+For a serverless platform the remaining swap is the database: replace `src/lib/db.ts` with a
+Postgres client (the SQL in `queries.ts` is deliberately conservative; the only SQLite-specific
+pieces are the partial unique index and `datetime('now')`).
+
+### Cover-photo uploads
+
+Uploads go straight to any S3-compatible bucket (AWS S3, Cloudflare R2, Backblaze B2, MinIO) with
+a signed `PUT` — nothing is written to the local filesystem, so the app is safe to run on a
+read-only `public/`.
+
+| Variable | Required | Notes |
+| --- | --- | --- |
+| `S3_BUCKET` | to enable uploads | Bucket that holds the photos |
+| `S3_ACCESS_KEY_ID` | to enable uploads | Key with `PutObject` on that bucket |
+| `S3_SECRET_ACCESS_KEY` | to enable uploads | Matching secret |
+| `S3_REGION` | no | Defaults to `ap-south-1` |
+| `S3_ENDPOINT` | no | Set for R2/B2/MinIO; uses path-style URLs |
+| `S3_PUBLIC_BASE_URL` | no | CDN or custom domain for reading the objects |
+
+Without those variables the app still runs: owners can publish a listing and it falls back to the
+bundled gallery photo, and trying to attach a photo explains that storage is not configured instead
+of silently dropping it. Uploads are validated as JPEG, PNG or WebP up to 4 MB before signing.
+
+The bucket (or CDN in front of it) must serve objects publicly; the app stores only the resulting
+URL in `venues.image`.
+
+Set `SESSION_SECRET` in the environment before running in production; the built-in fallback is for
+local development only.
+
+### Deposits and payment webhooks
+
+The Phase 2 deposit slice is on by default and needs no keys: confirming a booking opens a 25%
+deposit on the platform fee of 0% and, with the built-in `demo` provider, captures it immediately.
+Cancelling a confirmed booking refunds it. Set `PAYMENTS_ENABLED=false` to go back to the plain
+Phase 1 flow — the seeded demo keeps working either way.
+
+| Variable | Required | Notes |
+| --- | --- | --- |
+| `PAYMENTS_ENABLED` | no | Set to `false` to disable deposits entirely |
+| `PAYMENT_PROVIDER` | no | Defaults to `demo`; a real provider leaves the deposit `authorised` until its webhook lands |
+| `PAYMENT_WEBHOOK_SECRET` | for webhooks | Shared secret for `POST /api/payments/webhook` |
+
+A PSP drives the same records by calling `POST /api/payments/webhook` with
+`X-Payment-Signature: <hmac-sha256 hex of the raw body>`:
+
+```json
+{ "type": "payment.succeeded", "reference": "demo_..." }
+```
+
+`payment.succeeded` captures an authorised deposit and `payment.refunded` refunds it. Deliveries are
+idempotent — replaying an event returns `{ "received": true, "duplicate": true }` and changes
+nothing. Requests without a configured secret return `503`; a bad or missing signature returns
+`401`.
+
+Owner payouts are recorded (`payoutFor` in `src/lib/payments.ts`, full amount minus the 0% platform
+fee) but the transfer itself still needs a PSP account with payouts enabled.
+
+### Redis slot locks
+
+Set `REDIS_URL` to use Redis for slot locks (`SET NX PX`, 10-second TTL, compare-and-delete release)
+and the 15-second availability cache. Without it the app falls back to an in-process client: correct
+for one process, not for multiple replicas. The SQLite partial unique index remains the final guard
+against double booking either way.
+
+| Variable | Required | Notes |
+| --- | --- | --- |
+| `REDIS_URL` | no | Enables Redis locks/cache; otherwise in-process |
+| `REDIS_PREFIX` | no | Key namespace, defaults to `bmv` |
+
+### Maps and location
+
+Venue coordinates are stored on the listing and drive the OpenStreetMap embed, the `near` distance
+sort and `distance_km` in `/api/venues`. New listings are geocoded through Nominatim with a city
+fallback; `GEOCODING_ENABLED=false` skips the network call. No key is required.
+
+---
+
+## Roadmap
+
+**Phase 1 — MVP (this repo, shipped)**
+
+- [x] Accounts and roles (guest, owner, moderator)
+- [x] Venue listings with moderation
+- [x] Search and filters
+- [x] Slot-based availability and double-booking protection
+- [x] Booking request → owner accept/decline
+- [x] Reviews and ratings
+- [x] Owner and moderator dashboards
+- [x] Deposits on confirmed bookings, refunded on cancellation
+- [x] Cover-photo uploads to S3-compatible object storage
+- [x] Deposit collection, refunds and signed, idempotent payment webhooks
+- [x] Multi-slot booking requests grouped per request
+- [x] JSON booking API with idempotency keys
+- [x] Redis slot locks and availability cache (in-memory fallback)
+- [x] Venue coordinates, maps and distance search
+- [x] Rule tests (`npm test`) and CI on every pull request
+
+**Phase 2 candidates** — tracked as issues in this repository
+
+- Owner payout transfers through a payment provider (deposits are collected today)
+- Real PSP checkout sessions in front of the deposit (the webhook contract is ready)
+- Recurring availability and full-day hold rules
+- Email or WhatsApp notifications on request/confirmation
+- Venue editing and calendar blocking for owners
+
+---
+
+## Contributing
+
+Phase 1 accepts contributions in any stack, as long as the result is a solid product.
+
+1. Pick or open an issue describing the change.
+2. Create a feature branch from `main` — `feat/short-name`, `fix/short-name`,
+   `docs/short-name`.
+3. Keep the change reviewable and self-contained; run `npm run build` (or your stack's
+   equivalent) before opening the PR.
+4. Open a PR against `main` with what changed, why, and how you verified it. Do not push to
+   `main` directly.
+5. A moderator reviews and merges.
+
+Conventions used by the MVP: server-side authorization for every mutation, British/Indian English
+copy, INR pricing, and no dead UI — if a button exists, it works.
