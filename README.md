@@ -185,7 +185,7 @@ has something in it. These accounts do not exist in production.
 
 ## Tests
 
-`npm test` runs 242 tests in 57 suites with Node's built-in test runner (`node:test`) via `tsx`,
+`npm test` runs 246 tests in 58 suites with Node's built-in test runner (`node:test`) via `tsx`,
 against a disposable in-memory Postgres database (PGlite) built from `tests/support/fixture.ts`. The demo seed
 is not touched.
 
@@ -378,8 +378,8 @@ of silently dropping it. Uploads are validated as JPEG, PNG or WebP up to 4 MB b
 The bucket (or CDN in front of it) must serve objects publicly; the app stores only the resulting
 URL in `venues.image`.
 
-Set `SESSION_SECRET` in the environment before running in production; the built-in fallback is for
-local development only.
+Set `SESSION_SECRET` in the environment before running in production. A production server refuses
+to sign session cookies without it; the built-in fallback is for local development only.
 
 ### Deposits and payment webhooks
 
