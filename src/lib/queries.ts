@@ -16,6 +16,8 @@ export type Venue = {
   capacity: number;
   price: number;
   amenities: string[];
+  /** Owner-listed features inside the venue, shown on the venue page. */
+  highlights: string[];
   image: string;
   latitude: number | null;
   longitude: number | null;
@@ -24,21 +26,32 @@ export type Venue = {
   status: "pending" | "approved" | "rejected";
   rating: number | null;
   review_count: number;
+  /** Comment and author of the newest review, for excerpt cards. */
+  latest_review: string | null;
+  latest_review_author: string | null;
+  /** All review text joined together, used by semantic search. */
+  review_text: string;
 };
 
-type VenueRow = Omit<Venue, "amenities" | "open_weekdays"> & {
+type VenueRow = Omit<Venue, "amenities" | "highlights" | "open_weekdays"> & {
   amenities: string;
+  highlights: string;
   open_weekdays: string;
 };
 
-function toVenue(row: VenueRow): Venue {
-  let amenities: string[] = [];
+/** Parses a JSON text list column; bad or missing data reads as an empty list. */
+function parseJsonList(value: string | null | undefined): string[] {
   try {
-    const parsed = JSON.parse(row.amenities);
-    if (Array.isArray(parsed)) amenities = parsed.map(String);
+    const parsed = JSON.parse(value ?? "[]");
+    return Array.isArray(parsed) ? parsed.map(String) : [];
   } catch {
-    amenities = [];
+    return [];
   }
+}
+
+function toVenue(row: VenueRow): Venue {
+  const amenities = parseJsonList(row.amenities);
+  const highlights = parseJsonList(row.highlights);
 
   const weekdays = new Set<number>();
   for (const part of (row.open_weekdays ?? "").split(",")) {
@@ -50,12 +63,18 @@ function toVenue(row: VenueRow): Venue {
 
   // Embedded Postgres returns ROUND(AVG(...)) as text, so normalise it here.
   const rating = row.rating === null ? null : Number(row.rating);
+  const latestReview = row.latest_review?.trim() ? row.latest_review : null;
+  const latestReviewAuthor = row.latest_review_author?.trim() ? row.latest_review_author : null;
 
   return {
     ...row,
     rating: rating !== null && Number.isFinite(rating) ? rating : null,
     review_count: Number(row.review_count) || 0,
+    latest_review: latestReview,
+    latest_review_author: latestReview ? latestReviewAuthor : null,
+    review_text: row.review_text ?? "",
     amenities,
+    highlights,
     open_weekdays,
   };
 }
@@ -63,7 +82,13 @@ function toVenue(row: VenueRow): Venue {
 const VENUE_SELECT = `
   SELECT v.*, v.price_per_slot AS price, u.name AS owner_name,
     (SELECT ROUND(AVG(r.rating), 1) FROM reviews r WHERE r.venue_id = v.id) AS rating,
-    (SELECT COUNT(*) FROM reviews r WHERE r.venue_id = v.id) AS review_count
+    (SELECT COUNT(*) FROM reviews r WHERE r.venue_id = v.id) AS review_count,
+    (SELECT r.comment FROM reviews r WHERE r.venue_id = v.id ORDER BY r.id DESC LIMIT 1)
+      AS latest_review,
+    (SELECT ru.name FROM reviews r JOIN users ru ON ru.id = r.user_id
+      WHERE r.venue_id = v.id ORDER BY r.id DESC LIMIT 1) AS latest_review_author,
+    COALESCE((SELECT STRING_AGG(r.comment, ' ') FROM reviews r WHERE r.venue_id = v.id), '')
+      AS review_text
   FROM venues v
   JOIN users u ON u.id = v.owner_id
 `;
@@ -72,7 +97,10 @@ export type VenueFilters = {
   q?: string;
   city?: string;
   type?: string;
+  /** Minimum guests the venue must seat. */
   capacity?: number;
+  /** Largest guest count the guest will consider; venues with a bigger capacity are excluded. */
+  maxCapacity?: number;
   maxPrice?: number;
   amenity?: string;
   sort?: string;
@@ -100,6 +128,10 @@ export async function listVenues(filters: VenueFilters, database?: Db): Promise<
   if (filters.capacity) {
     where.push("v.capacity >= ?");
     params.push(filters.capacity);
+  }
+  if (filters.maxCapacity) {
+    where.push("v.capacity <= ?");
+    params.push(filters.maxCapacity);
   }
   if (filters.maxPrice) {
     where.push("v.price_per_slot <= ?");
@@ -165,6 +197,8 @@ export type Booking = {
   renter_email?: string;
   /** Rows created by one request share this id; legacy rows have their own. */
   group_id: string;
+  /** Guest who made the request (present on rows read for the owner side). */
+  renter_id?: number;
   /** 25% deposit record, if one was opened when the booking was confirmed. */
   payment_status: "unpaid" | "authorised" | "paid" | "refunded";
   deposit: number | null;
@@ -190,6 +224,7 @@ export type BookingGroup = {
   venue_slug: string;
   venue_image: string;
   venue_city: string;
+  renter_id?: number;
   renter_name?: string;
   renter_email?: string;
   bookings: Booking[];
@@ -247,6 +282,7 @@ export function groupBookings(bookings: Booking[]): BookingGroup[] {
       venue_slug: first.venue_slug,
       venue_image: first.venue_image,
       venue_city: first.venue_city,
+      renter_id: first.renter_id,
       renter_name: first.renter_name,
       renter_email: first.renter_email,
       bookings: ordered,
@@ -300,8 +336,12 @@ export async function getOwnerBookings(ownerId: number, database?: Db): Promise<
     .all<Booking>(ownerId);
 }
 
-export async function getBookedSlots(venueId: number, fromDate: string): Promise<{ date: string; slot: string }[]> {
-  return (await getDb())
+export async function getBookedSlots(
+  venueId: number,
+  fromDate: string,
+  database?: Db,
+): Promise<{ date: string; slot: string }[]> {
+  return (await (database ?? getDb()))
     .prepare(
       `SELECT date, slot FROM bookings
        WHERE venue_id = ? AND date >= ? AND status IN ('pending', 'confirmed')`,
@@ -357,6 +397,7 @@ export type PendingVenue = {
   name: string;
   type: string;
   city: string;
+  description: string;
   capacity: number;
   price: number;
   image: string;
@@ -368,7 +409,7 @@ export type PendingVenue = {
 export async function getPendingVenues(): Promise<PendingVenue[]> {
   return (await getDb())
     .prepare(
-      `SELECT v.id, v.slug, v.name, v.type, v.city, v.capacity,
+      `SELECT v.id, v.slug, v.name, v.type, v.city, v.description, v.capacity,
               v.price_per_slot AS price, v.image, v.created_at,
               u.name AS owner_name, u.email AS owner_email
        FROM venues v JOIN users u ON u.id = v.owner_id

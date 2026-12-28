@@ -2,10 +2,14 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { createBookingAction, reviewAction } from "@/app/actions";
+import VenueCard from "@/components/VenueCard";
 import { getCurrentUser } from "@/lib/auth";
 import { SLOTS, WEEKDAYS } from "@/lib/db";
 import { formatDate, formatPrice, formatShortDate, initials, slotTime } from "@/lib/format";
 import { getBookedSlots, getReviews, getVenueBlocks, getVenueBySlug } from "@/lib/queries";
+import { similarVenues } from "@/lib/recommend";
+import { vibeTags } from "@/lib/semantic";
+import { reviewAspects } from "@/lib/sentiment";
 import { FULL_DAY_SLOT, canViewVenue, dateWeekday } from "@/lib/rules";
 import { osmEmbedUrl, osmLink } from "@/lib/geo";
 
@@ -52,12 +56,16 @@ export default async function VenueDetailPage({ params, searchParams }: Props) {
   const taken = new Set(booked.map((row) => `${row.date}|${row.slot}`));
   const blockedDates = new Set((await getVenueBlocks(venue.id, today)).map((block) => block.date));
   const reviews = await getReviews(venue.id);
+  const aspects = reviewAspects(reviews);
+  const vibes = vibeTags(venue);
+  const similar = await similarVenues(venue);
   const days = nextDays(7).filter((day) => venue.open_weekdays.includes(dateWeekday(day)));
   const closedDays = WEEKDAYS.filter((day) => !venue.open_weekdays.includes(day.id)).map(
     (day) => day.label,
   );
   const error = one(query.error);
   const reviewed = one(query.reviewed);
+  const stars = venue.rating ? Math.max(0, Math.min(5, Math.round(venue.rating))) : 0;
   const mapPoint =
     venue.latitude !== null && venue.longitude !== null
       ? { latitude: venue.latitude, longitude: venue.longitude }
@@ -132,6 +140,54 @@ export default async function VenueDetailPage({ params, searchParams }: Props) {
             <h2 style={{ fontSize: "1.5rem" }}>About this space</h2>
             <p style={{ whiteSpace: "pre-line", color: "#41453f" }}>{venue.description}</p>
           </section>
+
+          {vibes.length > 0 && (
+            <section>
+              <h2 style={{ fontSize: "1.5rem" }}>The vibe</h2>
+              <p className="small muted" style={{ marginTop: "-0.4rem" }}>
+                Matched from the listing, its features and guest reviews.
+              </p>
+              <div className="chips">
+                {vibes.map((vibe) => (
+                  <span key={vibe.id} className="chip">
+                    {vibe.label}
+                  </span>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {(venue.highlights.length > 0 || isOwner) && (
+            <section>
+              <h2 style={{ fontSize: "1.5rem" }}>Inside the venue</h2>
+              {venue.highlights.length > 0 ? (
+                <>
+                  <p className="small muted" style={{ marginTop: "-0.4rem" }}>
+                    What the host has set up for your event.
+                  </p>
+                  <ul className="highlights">
+                    {venue.highlights.map((item) => (
+                      <li key={item} className="highlight">
+                        <span className="highlight__icon" aria-hidden="true">
+                          ✓
+                        </span>
+                        <span>{item}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              ) : (
+                <div className="notice">
+                  You have not listed the features inside yet. Add chairs, Wi-Fi, power backup
+                  and more so guests can picture the space.{" "}
+                  <Link href={`/owner/venues/${venue.id}/edit`} style={{ textDecoration: "underline" }}>
+                    Edit your listing
+                  </Link>
+                  .
+                </div>
+              )}
+            </section>
+          )}
 
           {mapPoint && (
             <section>
@@ -224,6 +280,32 @@ export default async function VenueDetailPage({ params, searchParams }: Props) {
               <span className="small muted">{venue.review_count} total</span>
             </div>
 
+            {aspects.length > 0 && (
+              <div className="chips" style={{ marginBottom: "1rem" }}>
+                {aspects.map((aspect) => (
+                  <span key={aspect.aspect} className="chip">
+                    {aspect.label}: {aspect.score.toFixed(1)}/5 · {aspect.mentions} mention
+                    {aspect.mentions === 1 ? "" : "s"}
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {venue.rating !== null && reviews.length > 0 && (
+              <div className="review-summary">
+                <span className="review-summary__value">{venue.rating.toFixed(1)}</span>
+                <div>
+                  <div className="review-summary__stars" aria-hidden="true">
+                    {"★".repeat(stars)}
+                    {"☆".repeat(5 - stars)}
+                  </div>
+                  <div className="small muted">
+                    Based on {venue.review_count} guest review{venue.review_count === 1 ? "" : "s"}
+                  </div>
+                </div>
+              </div>
+            )}
+
             {reviews.length === 0 ? (
               <p className="muted small">No reviews yet. Be the first to book and share your experience.</p>
             ) : (
@@ -288,6 +370,20 @@ export default async function VenueDetailPage({ params, searchParams }: Props) {
               </p>
             )}
           </section>
+
+          {similar.length > 0 && (
+            <section>
+              <h2 style={{ fontSize: "1.5rem" }}>Guests also liked</h2>
+              <p className="small muted" style={{ marginTop: "-0.4rem" }}>
+                Other spaces with a similar city, type, price range, capacity and facilities.
+              </p>
+              <div className="grid grid--venues">
+                {similar.map((item) => (
+                  <VenueCard key={item.id} venue={item} />
+                ))}
+              </div>
+            </section>
+          )}
         </div>
 
         <aside className="booking-panel">

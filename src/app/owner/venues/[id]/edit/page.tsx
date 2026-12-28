@@ -6,6 +6,7 @@ import {
   unblockVenueDateAction,
   updateVenueAction,
 } from "@/app/actions";
+import PhotoQualityMeter from "@/components/PhotoQualityMeter";
 import { requireUser } from "@/lib/auth";
 import { AMENITIES, VENUE_TYPES, WEEKDAYS } from "@/lib/db";
 import { formatDate } from "@/lib/format";
@@ -153,6 +154,23 @@ export default async function EditVenuePage({ params, searchParams }: Props) {
             </div>
           </div>
 
+          <label className="field">
+            <span>Features inside the venue</span>
+            <textarea
+              name="highlights"
+              rows={4}
+              maxLength={1000}
+              defaultValue={venue.highlights.join("\n")}
+              placeholder={
+                "Banquet chairs and tables for 100\nFast Wi-Fi\nPower backup\nWashrooms and changing room"
+              }
+            />
+            <small className="muted">
+              One feature per line, up to 12. These appear on your venue page so guests can
+              picture the space. Try seating, Wi-Fi, power backup, washrooms, parking or décor.
+            </small>
+          </label>
+
           <div className="field">
             <span>Open days</span>
             <div className="checkbox-grid">
@@ -173,11 +191,10 @@ export default async function EditVenuePage({ params, searchParams }: Props) {
             </small>
           </div>
 
-          <label className="field">
-            <span>New cover photo (optional, JPG / PNG / WebP, up to 4 MB)</span>
-            <input name="photo" type="file" accept="image/jpeg,image/png,image/webp" />
-            <small className="muted">Leave this empty to keep the current cover photo.</small>
-          </label>
+          <PhotoQualityMeter
+            label="New cover photo (optional, JPG / PNG / WebP, up to 4 MB)"
+            hint="Leave this empty to keep the current cover photo. Pick a new file to see its quality score."
+          />
 
           <div className="row" style={{ justifyContent: "flex-end" }}>
             <Link href="/owner" className="button button--ghost">
